@@ -1,0 +1,73 @@
+# Build MultiMuse dari repo privat lalu terbitkan installer + latest.json (update otomatis) di repo ini.
+# Jalankan manual: Actions → Release → Run workflow, isi ref (tag/branch repo multimuse).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag atau branch di repo multimuse (contoh: v0.1.0 atau dev)"
+        required: true
+        default: dev
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - platform: windows-latest
+            args: ""
+            rust_targets: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Ambil kode dari repo privat (deploy key baca-saja)
+        uses: actions/checkout@v4
+        with:
+          repository: edorabma9304/multimuse
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm ci
+
+      - name: Unit test
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Build dan terbitkan
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: MultiMuse v__VERSION__
+          releaseBody: |
+            Unduh installer sesuai sistem:
+            - macOS (Apple Silicon & Intel): file .dmg
+            - Windows 10/11: file -setup.exe
+
+            Pengguna lama tidak perlu unduh manual: app akan menawarkan update sendiri.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}
